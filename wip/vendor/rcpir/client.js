@@ -136,8 +136,8 @@ export class RcPirClient {
             // cache: "no-store": with the default mode, Chromium's HTTP cache queues concurrent range requests to the
             // same URL (measured on rcpir.github.io: ~0.5 s per lookup instead of ~0.12 s; ~4.6 s with all of R in one
             // file). Caching is useless here anyway: S is fresh and random for every lookup.
-            const fetchColumn = async (j) => {
-                const { url, offset } = this.locate(j);
+            const fetchColumn = async (j, k) => {
+                const { url, offset } = this.locate(j, k);
                 const range = { headers: { Range: `bytes=${offset}-${offset + L - 1}` }, cache: "no-store" };
                 const [col] = await fetchBytes(url, signal, range, L, 206);
                 onColumn?.(++done, s);
@@ -149,7 +149,7 @@ export class RcPirClient {
             const worker = async () => {
                 while (next < s) {
                     const k = next++;
-                    out[k] = await fetchColumn(S[k]);
+                    out[k] = await fetchColumn(S[k], k);
                 }
             };
             await Promise.all(Array.from({ length: Math.min(this.provider?.maxParallel ?? s, s) }, worker));
@@ -180,10 +180,13 @@ export class RcPirClient {
         }
         return decodeBlock(combineAnswers(answer, columns));
     }
-    /** URL and byte offset of column j: from the provider, or the shards on the retrieval origin. */
-    locate(j) {
+    /**
+     * URL and byte offset of column j, the k-th column of the lookup: from the provider, or the shards on the retrieval
+     * origin.
+     */
+    locate(j, k) {
         if (this.provider)
-            return this.provider.locate(j, this.params);
+            return this.provider.locate(j, this.params, k);
         const { path, offset } = columnLocation(j, this.params.columns_per_shard, this.params.L);
         return { url: new URL(path, this.retrieval), offset };
     }
