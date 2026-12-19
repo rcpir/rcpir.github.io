@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://rcpir.github.io https://www.googleapis.com https://mailtauacil-my.sharepoint.com; base-uri 'none'; form-action 'none'">
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://rcpir.github.io https://www.googleapis.com https://mailtauacil-my.sharepoint.com https://dl.dropboxusercontent.com; base-uri 'none'; form-action 'none'">
 <!-- The Google Drive API key only accepts requests whose Referer is this site. -->
 <meta name="referrer" content="strict-origin">
 <meta name="robots" content="noindex">
@@ -61,9 +61,12 @@
   <p>Measures the time the RC-PIR client (the same code as the <a href="./">demo</a>) needs to download the
     <span data-v="s">s</span> random columns of <i>R</i> of one lookup (from <code>client.prepare()</code> until
     <code>ready</code>), from each retrieval server. The compute server is not contacted.</p>
-  <p>Per provider: a warm-up (GitHub Pages: one 1-byte range request to every shard; Google Drive and OneDrive: one
-    1-byte range request to the file), then <span data-v="n">30</span> lookups with a pause between them. Connection
-    setup is not part of the lookup time: the warm-up opens the connection.</p>
+  <p>Per provider: a warm-up of one 1-byte range request to every file of <i>R</i> (GitHub Pages: every shard;
+    Dropbox: both copies; Google Drive and OneDrive: the single file), then <span data-v="n">30</span> lookups with a
+    pause between them. Connection setup is not part of the lookup time: the warm-up opens the connection.</p>
+  <p>The pause of each provider can be changed in its card before a run, or with a URL parameter such as
+    <code>?pause_gdrive=90&amp;pause_github=15</code> (ids: <code>github</code>, <code>gdrive</code>,
+    <code>onedrive</code>, <code>dropbox</code>). The pause used is recorded in the JSON.</p>
   <div class="toolbar">
     <button id="run-all" class="primary" disabled>Run all (one after another)</button>
     <button id="stop-all" disabled>Stop</button>
