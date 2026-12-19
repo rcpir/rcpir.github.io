@@ -11,7 +11,7 @@ const OUTLIER_FACTOR = 10; // a lookup whose slowest request exceeds this times 
 
 const PROVIDERS = [
   { id: "github", name: "GitHub Pages", pauseS: 15, sharded: true, make: () => new GitHubPages(GITHUB_SITE) },
-  { id: "gdrive", name: "Google Drive", pauseS: 15, make: () => new GoogleDrive(GDRIVE_FILE_ID, GDRIVE_API_KEY),
+  { id: "gdrive", name: "Google Drive", pauseS: 30, make: () => new GoogleDrive(GDRIVE_FILE_ID, GDRIVE_API_KEY),
     off: !GDRIVE_API_KEY && "no API key configured" },
   { id: "onedrive", name: "OneDrive", pauseS: 30, make: () => new OneDrive(ONEDRIVE_LINK) },
 ];
