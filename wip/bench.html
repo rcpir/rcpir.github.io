@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://rcpir.github.io https://www.googleapis.com https://mailtauacil-my.sharepoint.com; base-uri 'none'; form-action 'none'">
+<!-- The Google Drive API key only accepts requests whose Referer is this site. -->
+<meta name="referrer" content="strict-origin">
+<meta name="robots" content="noindex">
+<title>RC-PIR retrieval latency benchmark</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --fg: #202122; --muted: #54595d; --link: #3366cc; --border: #c8ccd1; --bg2: #f8f9fa;
+          --ok: #14866d; --warn: #c77c02; --bad: #d33; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); }
+  header, main, footer { max-width: 980px; margin: 0 auto; padding: 0 16px; }
+  header h1 { font-size: 1.5em; margin: 24px 0 4px; }
+  header p, .note { color: var(--muted); margin: 4px 0; }
+  a { color: var(--link); }
+  .toolbar { display: flex; gap: 8px; align-items: center; margin: 12px 0; flex-wrap: wrap; }
+  button { font: inherit; padding: 4px 12px; border: 1px solid var(--border); border-radius: 4px; background: #fff;
+           cursor: pointer; }
+  button:hover:not(:disabled) { background: var(--bg2); }
+  button:disabled { color: #a2a9b1; cursor: default; }
+  button.primary { background: var(--link); color: #fff; border-color: var(--link); }
+  button.primary:disabled { background: #a2a9b1; border-color: #a2a9b1; color: #fff; }
+  .card { border: 1px solid var(--border); border-radius: 6px; padding: 12px 16px; margin: 16px 0; }
+  .card h2 { font-size: 1.15em; margin: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .card h2 .buttons { margin-left: auto; display: flex; gap: 6px; }
+  .card .method { color: var(--muted); font-size: .9em; margin: 2px 0 8px; }
+  .badge { font-size: .75em; font-weight: 600; padding: 1px 8px; border-radius: 10px; background: var(--bg2);
+           color: var(--muted); border: 1px solid var(--border); }
+  .badge.running { background: #eaf3ff; color: var(--link); border-color: var(--link); }
+  .badge.done { background: #d5fdf4; color: var(--ok); border-color: var(--ok); }
+  .badge.error { background: #fee7e6; color: var(--bad); border-color: var(--bad); }
+  .progress { height: 6px; background: #eaecf0; border-radius: 3px; overflow: hidden; margin: 8px 0 4px; }
+  .progress > div { height: 100%; width: 0; background: var(--link); transition: width .2s; }
+  .status { font-size: .9em; min-height: 1.5em; font-variant-numeric: tabular-nums; }
+  .status.err { color: var(--bad); }
+  svg.chart { width: 100%; height: 180px; display: block; margin: 8px 0; background: var(--bg2); border-radius: 4px; }
+  svg.chart text { font-size: 10px; fill: var(--muted); }
+  table { border-collapse: collapse; font-size: .9em; font-variant-numeric: tabular-nums; }
+  th, td { border: 1px solid var(--border); padding: 2px 8px; text-align: right; }
+  th { background: var(--bg2); font-weight: 600; }
+  td.l, th.l { text-align: left; }
+  details { margin: 8px 0; }
+  details table { width: 100%; }
+  tr.miss td { color: var(--warn); }
+  tr.outlier td, tr.failed td { color: var(--bad); }
+  .legend { font-size: .8em; color: var(--muted); }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 3px 0 10px; }
+  footer { color: var(--muted); font-size: .85em; margin: 24px auto; }
+</style>
+<script type="module" src="bench.js"></script>
+</head>
+<body>
+<header>
+  <h1>Retrieval latency benchmark</h1>
+  <p>Measures the time the RC-PIR client (the same code as the <a href="./">demo</a>) needs to download the
+    <span data-v="s">s</span> random columns of <i>R</i> of one lookup (from <code>client.prepare()</code> until
+    <code>ready</code>), from each retrieval server. The compute server is not contacted.</p>
+  <p>Per provider: a warm-up (GitHub Pages: one 1-byte range request to every shard; Google Drive and OneDrive: one
+    1-byte range request to the file), then <span data-v="n">30</span> lookups with a pause between them. Connection
+    setup is not part of the lookup time: the warm-up opens the connection.</p>
+  <div class="toolbar">
+    <button id="run-all" class="primary" disabled>Run all (one after another)</button>
+    <button id="stop-all" disabled>Stop</button>
+    <button id="download-all" disabled>Download all results (JSON)</button>
+  </div>
+  <p class="note" id="env"></p>
+  <p class="note">Keep this tab in the foreground while it runs: browsers throttle timers in background tabs.
+    Lookups that start while the tab is hidden are flagged.</p>
+</header>
+<main id="cards"></main>
+<footer>
+  <p><b>Excluded from the summary:</b> lookups with a GitHub cache miss (<code>x-cache</code> containing MISS on any
+    column, <span style="color: var(--warn)">orange</span>), lookups whose slowest request took more than 10× the
+    median request of that lookup (<span style="color: var(--bad)">red</span>), and failed lookups. All lookups are in
+    the JSON, which holds no URLs (no API key or share token), only column indices and timings.
+    Statistics: mean ± sample standard deviation, median, p95 (nearest rank).</p>
+</footer>
+</body>
+</html>
