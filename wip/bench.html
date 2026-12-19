@@ -66,7 +66,9 @@
     pause between them. Connection setup is not part of the lookup time: the warm-up opens the connection.</p>
   <p>The pause of each provider can be changed in its card before a run, or with a URL parameter such as
     <code>?pause_gdrive=90&amp;pause_github=15</code> (ids: <code>github</code>, <code>gdrive</code>,
-    <code>onedrive</code>, <code>dropbox</code>). The pause used is recorded in the JSON.</p>
+    <code>onedrive</code>, <code>dropbox</code>). Likewise the number of requests in flight per lookup, with
+    <code>?parallel_gdrive=8</code> (empty: the provider's default, all 88 at once; Dropbox 24 per copy). Both are
+    recorded in the JSON.</p>
   <div class="toolbar">
     <button id="run-all" class="primary" disabled>Run all (one after another)</button>
     <button id="stop-all" disabled>Stop</button>
