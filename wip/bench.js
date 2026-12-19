@@ -12,7 +12,7 @@ const OUTLIER_FACTOR = 10; // a lookup whose slowest request exceeds this times 
 // pauseS: default pause between lookups; override per provider with ?pause_<id>=<seconds> (e.g. bench.html?pause_gdrive=90)
 // or in the card before a run.
 // Warm-up columns: one per file of R, so every file is requested once (GitHub: every shard; Dropbox: every copy, as
-// column j is read from copy j mod n).
+// the k-th request goes to copy k mod n).
 const PROVIDERS = [
   { id: "github", name: "GitHub Pages", pauseS: 15, sharded: true, make: () => new GitHubPages(GITHUB_SITE),
     warmCols: (p) => Array.from({ length: Math.ceil(p.m / p.columns_per_shard) }, (_, k) => k * p.columns_per_shard),
@@ -22,7 +22,7 @@ const PROVIDERS = [
     off: !GDRIVE_API_KEY && "no API key configured" },
   { id: "onedrive", name: "OneDrive", pauseS: 30, make: () => new OneDrive(ONEDRIVE_LINK) },
   // Dropbox answers 429 above ~40 requests per second per file (bursts of ~50); the client reads the 88 columns from
-  // two copies (~44 each) with at most 24 in flight per copy, so a lookup stays below it whatever the pause.
+  // two copies (44 each: the k-th column from copy k mod 2) with at most 24 in flight per copy.
   { id: "dropbox", name: "Dropbox", pauseS: 30, make: () => new Dropbox(DROPBOX_LINKS),
     warmCols: () => DROPBOX_LINKS.map((_, k) => k), warmText: "one 1-byte range request to each copy of the file" },
 ];
@@ -276,8 +276,8 @@ async function measureUnsafe(c) {
   const warmCols = p.warmCols?.(params) ?? [0];
   setStatus(c, `Warm-up: ${warmCols.length} request${warmCols.length > 1 ? "s" : ""}…`);
   const warm = await recorded(p.sharded, copies, async () => {
-    for (const j of warmCols) {
-      const { url } = provider.locate(j, params);
+    for (const [k, j] of warmCols.entries()) {
+      const { url } = provider.locate(j, params, k);   // k: position of the request (Dropbox: copy k mod n)
       const res = await fetch(url, { headers: { Range: "bytes=0-0" }, cache: "no-store" });
       await res.arrayBuffer();
       if (res.status !== 206) throw new Error(`warm-up: HTTP ${res.status}`);

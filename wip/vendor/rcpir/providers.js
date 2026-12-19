@@ -77,7 +77,10 @@ export class OneDrive {
  * the same path on dl.dropboxusercontent.com: no redirect and Access-Control-Allow-Origin: * (the www.dropbox.com link
  * redirects, without CORS on the first hop, to temporary URLs). Dropbox answers 429 (without CORS headers) above
  * roughly 40 requests per second per file, with bursts of ~50; 24 in flight per copy keeps each file at ~30 per
- * second. Column j is read from copy j mod n: independent of the block read, like S (providers/DROPBOX.md).
+ * second. The k-th column of a lookup is read from copy k mod n, so each copy gets an equal share (88 columns over two
+ * copies: 44 each, alternating in time); k is independent of the block read, like S (providers/DROPBOX.md). Reading
+ * column j from copy j mod n instead split the columns of a random S unevenly, up to 58/30 in our measurements, and
+ * the copy with more columns sometimes answered 429.
  */
 export class Dropbox {
     name = "Dropbox";
@@ -91,8 +94,8 @@ export class Dropbox {
         this.urls = links.map((l) => Dropbox.directUrl(l));
         this.maxParallel = 24 * this.urls.length;
     }
-    locate(j, p) {
-        return { url: this.urls[j % this.urls.length], offset: j * p.L };
+    locate(j, p, k = 0) {
+        return { url: this.urls[k % this.urls.length], offset: j * p.L };
     }
     static directUrl(sharedLink) {
         const bad = (why) => new RcPirError("bad-argument", `not a Dropbox shared file link (${why}): ${sharedLink}`);
