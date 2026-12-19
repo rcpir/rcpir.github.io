@@ -2,19 +2,35 @@
 // Per provider: a warm-up that opens the connection (and, on GitHub Pages, brings every shard into the CDN cache),
 // then N lookups with a pause between them. The results hold no URLs: the Drive URL carries the API key and the
 // OneDrive URL the owner's user name and share token.
-import { GitHubPages, GoogleDrive, OneDrive, RcPirClient } from "./vendor/rcpir/index.js";
-import { COMPUTE, GDRIVE_FILE_ID, GITHUB_SITE, ONEDRIVE_LINK, PIN_SHA256 } from "./config.js";
+import { Dropbox, GitHubPages, GoogleDrive, OneDrive, RcPirClient } from "./vendor/rcpir/index.js";
+import { COMPUTE, DROPBOX_LINKS, GDRIVE_FILE_ID, GITHUB_SITE, ONEDRIVE_LINK, PIN_SHA256 } from "./config.js";
 import { GDRIVE_API_KEY } from "./gdrive-key.js";
 
 const N = 30;              // lookups per provider
 const OUTLIER_FACTOR = 10; // a lookup whose slowest request exceeds this times its median request is an outlier
 
+// pauseS: default pause between lookups; override per provider with ?pause_<id>=<seconds> (e.g. bench.html?pause_gdrive=90)
+// or in the card before a run.
+// Warm-up columns: one per file of R, so every file is requested once (GitHub: every shard; Dropbox: every copy, as
+// column j is read from copy j mod n).
 const PROVIDERS = [
-  { id: "github", name: "GitHub Pages", pauseS: 15, sharded: true, make: () => new GitHubPages(GITHUB_SITE) },
-  { id: "gdrive", name: "Google Drive", pauseS: 30, make: () => new GoogleDrive(GDRIVE_FILE_ID, GDRIVE_API_KEY),
+  { id: "github", name: "GitHub Pages", pauseS: 15, sharded: true, make: () => new GitHubPages(GITHUB_SITE),
+    warmCols: (p) => Array.from({ length: Math.ceil(p.m / p.columns_per_shard) }, (_, k) => k * p.columns_per_shard),
+    warmText: "one 1-byte range request to each shard" },
+  // Google's front end refused all requests from the client's address after ~3 minutes at one lookup per 15-30 s.
+  { id: "gdrive", name: "Google Drive", pauseS: 60, make: () => new GoogleDrive(GDRIVE_FILE_ID, GDRIVE_API_KEY),
     off: !GDRIVE_API_KEY && "no API key configured" },
   { id: "onedrive", name: "OneDrive", pauseS: 30, make: () => new OneDrive(ONEDRIVE_LINK) },
+  // Dropbox answers 429 above ~40 requests per second per file (bursts of ~50); the client reads the 88 columns from
+  // two copies (~44 each) with at most 24 in flight per copy, so a lookup stays below it whatever the pause.
+  { id: "dropbox", name: "Dropbox", pauseS: 30, make: () => new Dropbox(DROPBOX_LINKS),
+    warmCols: () => DROPBOX_LINKS.map((_, k) => k), warmText: "one 1-byte range request to each copy of the file" },
 ];
+const urlParams = new URLSearchParams(location.search);
+const defaultPause = (p) => {
+  const v = Number(urlParams.get(`pause_${p.id}`));
+  return urlParams.has(`pause_${p.id}`) && Number.isFinite(v) && v >= 0 ? v : p.pauseS;
+};
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -38,6 +54,7 @@ window.fetch = async (input, init = {}) => {
   const rec = { start: performance.now() - r.t0, offset: range ? Number(/bytes=(\d+)/.exec(range)?.[1]) : null };
   const url = new URL(input instanceof Request ? input.url : input);
   if (r.sharded) rec.shard = parseInt(url.pathname.split("/").pop(), 16);
+  if (r.copies) rec.copy = r.copies.indexOf(url.origin + url.pathname);
   r.list.push(rec);
   let res;
   try {
@@ -67,8 +84,8 @@ window.fetch = async (input, init = {}) => {
   return res;
 };
 
-async function recorded(sharded, run) {
-  const r = { t0: performance.now(), list: [], sharded };
+async function recorded(sharded, copies, run) {
+  const r = { t0: performance.now(), list: [], sharded, copies };
   recorder = r;
   try {
     return { value: await run(), requests: r.list, error: null };
@@ -106,12 +123,19 @@ function card(p) {
   c.chart.setAttribute("class", "chart");
   c.summary = el("div");
   c.logBody = el("tbody");
-  const warm = p.sharded ? "one 1-byte range request to each shard" : "one 1-byte range request to the file";
+  const warm = p.warmText ?? "one 1-byte range request to the file";
+  c.pause = el("input", { type: "number", min: 0, step: 1, value: defaultPause(p), disabled: !!p.off,
+                          style: "width: 5em", title: `Pause between lookups; default ${p.pauseS} s` });
+  c.methodText = el("span");
+  const showMethod = () => (c.methodText.textContent = `Warm-up: ${warm}. Then ${N} lookups, ${c.pause.value} s apart.`);
+  c.pause.oninput = showMethod;
+  showMethod();
   const head = el("tr", {}, ...["#", "start", "time", "slowest req.", "median req.", "x-cache", "tab", "class"]
     .map((h, k) => el("th", { className: k >= 5 ? "l" : "", textContent: h })));
   c.root = el("section", { className: "card" },
     el("h2", {}, p.name, c.badge, el("span", { className: "buttons" }, c.run, c.stopBtn, c.dl)),
-    el("div", { className: "method", textContent: `Warm-up: ${warm}. Then ${N} lookups, ${p.pauseS} s apart.` }),
+    el("div", { className: "method" }, c.methodText, " Pause: ", c.pause, " s",
+       ` (default ${p.pauseS} s)`),
     el("div", { className: "progress" }, c.bar), c.status, c.chart,
     el("div", { className: "legend" }, "lookup time:",
       el("i", { style: "background: var(--link)" }), "counted",
@@ -216,6 +240,8 @@ async function measure(c) {
     setBadge(c, "error", "failed");
     setStatus(c, `Failed: ${e?.message ?? e}`, true);
     c.stopBtn.disabled = true;
+  } finally {
+    c.pause.disabled = !!c.p.off;
   }
 }
 
@@ -226,7 +252,12 @@ async function measureUnsafe(c) {
   c.logBody.replaceChildren();
   c.bar.style.width = "0%";
   setBadge(c, "running", "running");
+  const pauseS = Number(c.pause.value);
+  if (!Number.isFinite(pauseS) || pauseS < 0) throw new Error(`invalid pause: ${c.pause.value}`);
+  c.pause.disabled = true;   // fixed for the run (re-enabled in measure())
   const provider = p.make();
+  // Dropbox: the copy each request went to (by URL without the query), for the per-file rate limit.
+  const copies = provider.urls?.map((u) => u.origin + u.pathname) ?? null;
   const client = await RcPirClient.fromParams(paramsBytes, { retrieval: location.origin, compute: COMPUTE,
                                                              pinSha256: PIN_SHA256, provider });
   const out = runs[p.id] = {
@@ -234,19 +265,19 @@ async function measureUnsafe(c) {
     connection: navigator.connection ? { effectiveType: navigator.connection.effectiveType,
                                          downlinkMbps: navigator.connection.downlink, rttMs: navigator.connection.rtt } : null,
     params: { m: params.m, s: params.s, L: params.L, columns_per_shard: params.columns_per_shard, r_digest: params.r_digest },
-    method: { lookups: N, pauseS: p.pauseS, outlierFactor: OUTLIER_FACTOR,
-              warmup: p.sharded ? "1-byte range request to each shard" : "1-byte range request to the file" },
+    method: { lookups: N, pauseS, defaultPauseS: p.pauseS, outlierFactor: OUTLIER_FACTOR,
+              maxParallel: provider.maxParallel ?? params.s, warmup: p.warmText ?? "one 1-byte range request to the file" },
     warmup: null, lookups: [], stopped: false,
   };
   drawChart(c, out.lookups);
   drawSummary(c, out.lookups);
 
-  // Warm-up: opens the connection; on GitHub Pages also brings every shard into the CDN cache.
-  const shards = p.sharded ? Math.ceil(params.m / params.columns_per_shard) : 1;
-  setStatus(c, `Warm-up: ${shards} request${shards > 1 ? "s" : ""}…`);
-  const warm = await recorded(p.sharded, async () => {
-    for (let k = 0; k < shards; k++) {
-      const { url } = provider.locate(k * params.columns_per_shard, params);
+  // Warm-up: opens the connection; one request per file of R (on GitHub Pages this brings every shard into the CDN).
+  const warmCols = p.warmCols?.(params) ?? [0];
+  setStatus(c, `Warm-up: ${warmCols.length} request${warmCols.length > 1 ? "s" : ""}…`);
+  const warm = await recorded(p.sharded, copies, async () => {
+    for (const j of warmCols) {
+      const { url } = provider.locate(j, params);
       const res = await fetch(url, { headers: { Range: "bytes=0-0" }, cache: "no-store" });
       await res.arrayBuffer();
       if (res.status !== 206) throw new Error(`warm-up: HTTP ${res.status}`);
@@ -260,12 +291,12 @@ async function measureUnsafe(c) {
     return;
   }
   const xc = [...new Set(warm.requests.map((q) => q.xcache).filter(Boolean))].join(", ");
-  await countdown(c, p.pauseS, `Warm-up done in ${ms(warm.requests.at(-1).end)}${xc ? ` (x-cache: ${xc})` : ""}`);
+  await countdown(c, pauseS, `Warm-up done in ${ms(warm.requests.at(-1).end)}${xc ? ` (x-cache: ${xc})` : ""}`);
 
   for (let k = 0; k < N && !c.stop && !abortAll; k++) {
     setStatus(c, `Lookup ${k + 1} / ${N}: 0 / ${params.s} columns`);
     const lk = { k, startedAt: Date.now(), visible: document.visibilityState === "visible" };
-    const r = await recorded(p.sharded, async () => {
+    const r = await recorded(p.sharded, copies, async () => {
       const t0 = performance.now();
       const prep = client.prepare((done, s) => setStatus(c, `Lookup ${k + 1} / ${N}: ${done} / ${s} columns`));
       await prep.ready;
@@ -283,7 +314,7 @@ async function measureUnsafe(c) {
     addLogRow(c, lk);
     c.dl.disabled = false;
     $("download-all").disabled = false;
-    if (k + 1 < N) await countdown(c, p.pauseS, `Lookup ${k + 1}: ${ms(lk.timeMs)} (${lk.cls})`);
+    if (k + 1 < N) await countdown(c, pauseS, `Lookup ${k + 1}: ${ms(lk.timeMs)} (${lk.cls})`);
   }
   out.stopped = out.lookups.length < N;
   out.finishedAt = new Date().toISOString();
