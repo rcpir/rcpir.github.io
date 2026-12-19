@@ -27,6 +27,12 @@ const PROVIDERS = [
     warmCols: () => DROPBOX_LINKS.map((_, k) => k), warmText: "one 1-byte range request to each copy of the file" },
 ];
 const urlParams = new URLSearchParams(location.search);
+// Requests in flight per lookup: override with ?parallel_<id>=<n> (e.g. ?parallel_gdrive=8) or in the card; empty: the
+// provider's default (all s at once; Dropbox 24 per copy). Sets provider.maxParallel, which the client honours.
+const defaultParallel = (p) => {
+  const v = Number(urlParams.get(`parallel_${p.id}`));
+  return Number.isInteger(v) && v >= 1 ? v : "";
+};
 const defaultPause = (p) => {
   const v = Number(urlParams.get(`pause_${p.id}`));
   return urlParams.has(`pause_${p.id}`) && Number.isFinite(v) && v >= 0 ? v : p.pauseS;
@@ -126,16 +132,21 @@ function card(p) {
   const warm = p.warmText ?? "one 1-byte range request to the file";
   c.pause = el("input", { type: "number", min: 0, step: 1, value: defaultPause(p), disabled: !!p.off,
                           style: "width: 5em", title: `Pause between lookups; default ${p.pauseS} s` });
+  c.parallel = el("input", { type: "number", min: 1, step: 1, value: defaultParallel(p), placeholder: "default",
+                             disabled: !!p.off, style: "width: 5em",
+                             title: "Requests in flight per lookup; empty: the provider's default" });
   c.methodText = el("span");
-  const showMethod = () => (c.methodText.textContent = `Warm-up: ${warm}. Then ${N} lookups, ${c.pause.value} s apart.`);
+  const showMethod = () => (c.methodText.textContent = `Warm-up: ${warm}. Then ${N} lookups, ${c.pause.value} s apart` +
+    (c.parallel.value ? `, at most ${c.parallel.value} requests in flight.` : "."));
   c.pause.oninput = showMethod;
+  c.parallel.oninput = showMethod;
   showMethod();
   const head = el("tr", {}, ...["#", "start", "time", "slowest req.", "median req.", "x-cache", "tab", "class"]
     .map((h, k) => el("th", { className: k >= 5 ? "l" : "", textContent: h })));
   c.root = el("section", { className: "card" },
     el("h2", {}, p.name, c.badge, el("span", { className: "buttons" }, c.run, c.stopBtn, c.dl)),
     el("div", { className: "method" }, c.methodText, " Pause: ", c.pause, " s",
-       ` (default ${p.pauseS} s)`),
+       ` (default ${p.pauseS} s). In flight: `, c.parallel),
     el("div", { className: "progress" }, c.bar), c.status, c.chart,
     el("div", { className: "legend" }, "lookup time:",
       el("i", { style: "background: var(--link)" }), "counted",
@@ -241,7 +252,7 @@ async function measure(c) {
     setStatus(c, `Failed: ${e?.message ?? e}`, true);
     c.stopBtn.disabled = true;
   } finally {
-    c.pause.disabled = !!c.p.off;
+    c.pause.disabled = c.parallel.disabled = !!c.p.off;
   }
 }
 
@@ -254,8 +265,12 @@ async function measureUnsafe(c) {
   setBadge(c, "running", "running");
   const pauseS = Number(c.pause.value);
   if (!Number.isFinite(pauseS) || pauseS < 0) throw new Error(`invalid pause: ${c.pause.value}`);
-  c.pause.disabled = true;   // fixed for the run (re-enabled in measure())
+  const parallel = c.parallel.value === "" ? null : Number(c.parallel.value);
+  if (parallel !== null && !(Number.isInteger(parallel) && parallel >= 1)) throw new Error(`invalid parallel: ${c.parallel.value}`);
+  c.pause.disabled = c.parallel.disabled = true;   // fixed for the run (re-enabled in measure())
   const provider = p.make();
+  const defaultMaxParallel = provider.maxParallel ?? params.s;
+  if (parallel !== null) provider.maxParallel = parallel;   // honoured by client.prepare()
   // Dropbox: the copy each request went to (by URL without the query), for the per-file rate limit.
   const copies = provider.urls?.map((u) => u.origin + u.pathname) ?? null;
   const client = await RcPirClient.fromParams(paramsBytes, { retrieval: location.origin, compute: COMPUTE,
@@ -266,7 +281,7 @@ async function measureUnsafe(c) {
                                          downlinkMbps: navigator.connection.downlink, rttMs: navigator.connection.rtt } : null,
     params: { m: params.m, s: params.s, L: params.L, columns_per_shard: params.columns_per_shard, r_digest: params.r_digest },
     method: { lookups: N, pauseS, defaultPauseS: p.pauseS, outlierFactor: OUTLIER_FACTOR,
-              maxParallel: provider.maxParallel ?? params.s, warmup: p.warmText ?? "one 1-byte range request to the file" },
+              maxParallel: provider.maxParallel ?? params.s, defaultMaxParallel, warmup: p.warmText ?? "one 1-byte range request to the file" },
     warmup: null, lookups: [], stopped: false,
   };
   drawChart(c, out.lookups);
